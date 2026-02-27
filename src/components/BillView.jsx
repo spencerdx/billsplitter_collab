@@ -1,37 +1,35 @@
 import { useState, useEffect } from 'react';
 import {
-  getBill,
   updateBill,
   addParticipant,
   removeParticipant,
   addItem,
+  bulkAddItems,
   deleteItem,
   assignItemToPerson,
   updatePayment,
   calculateBalances
 } from '../services/billService';
+import { useBill } from '../hooks/useBill';
 import { getProfile, saveProfile } from '../services/profileService';
 import ParticipantsList from './ParticipantsList';
 import ItemsList from './ItemsList';
 import BalanceSummary from './BalanceSummary';
 import ProfileModal from './ProfileModal';
+import BillScanner from './BillScanner';
 
 const BillView = ({ billId }) => {
-  const [bill, setBill] = useState(null);
+  const { bill, loading, error } = useBill(billId);
   const [balances, setBalances] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [showProfile, setShowProfile] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [showShareCopied, setShowShareCopied] = useState(false);
 
   useEffect(() => {
     const profile = getProfile();
     setCurrentUser(profile);
-    loadBill();
-
-    const interval = setInterval(loadBill, 2000);
-    return () => clearInterval(interval);
-  }, [billId]);
+  }, []);
 
   useEffect(() => {
     if (bill) {
@@ -40,25 +38,9 @@ const BillView = ({ billId }) => {
     }
   }, [bill]);
 
-  const loadBill = async () => {
-    try {
-      const data = await getBill(billId);
-      if (data) {
-        setBill(data);
-      } else {
-        alert('Bill not found');
-      }
-    } catch (error) {
-      console.error('Failed to load bill:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleUpdateTotal = async (total) => {
     try {
-      const updated = await updateBill(billId, { total: parseFloat(total) || 0 });
-      setBill(updated);
+      await updateBill(billId, { total: parseFloat(total) || 0 });
     } catch (error) {
       console.error('Failed to update total:', error);
     }
@@ -67,8 +49,7 @@ const BillView = ({ billId }) => {
   const handleAddParticipant = async (name) => {
     if (!name.trim()) return;
     try {
-      const updated = await addParticipant(billId, name.trim());
-      setBill(updated);
+      await addParticipant(billId, name.trim());
     } catch (error) {
       console.error('Failed to add participant:', error);
     }
@@ -76,8 +57,7 @@ const BillView = ({ billId }) => {
 
   const handleRemoveParticipant = async (name) => {
     try {
-      const updated = await removeParticipant(billId, name);
-      setBill(updated);
+      await removeParticipant(billId, name);
     } catch (error) {
       console.error('Failed to remove participant:', error);
     }
@@ -85,8 +65,7 @@ const BillView = ({ billId }) => {
 
   const handleAddItem = async (itemData) => {
     try {
-      const updated = await addItem(billId, itemData);
-      setBill(updated);
+      await addItem(billId, itemData);
     } catch (error) {
       console.error('Failed to add item:', error);
     }
@@ -94,8 +73,7 @@ const BillView = ({ billId }) => {
 
   const handleDeleteItem = async (itemId) => {
     try {
-      const updated = await deleteItem(billId, itemId);
-      setBill(updated);
+      await deleteItem(billId, itemId);
     } catch (error) {
       console.error('Failed to delete item:', error);
     }
@@ -103,8 +81,7 @@ const BillView = ({ billId }) => {
 
   const handleAssignItem = async (itemId, personName) => {
     try {
-      const updated = await assignItemToPerson(billId, itemId, personName);
-      setBill(updated);
+      await assignItemToPerson(billId, itemId, personName);
     } catch (error) {
       console.error('Failed to assign item:', error);
     }
@@ -112,8 +89,7 @@ const BillView = ({ billId }) => {
 
   const handleUpdatePayment = async (personName, amount) => {
     try {
-      const updated = await updatePayment(billId, personName, amount);
-      setBill(updated);
+      await updatePayment(billId, personName, amount);
     } catch (error) {
       console.error('Failed to update payment:', error);
     }
@@ -135,6 +111,17 @@ const BillView = ({ billId }) => {
       setShowShareCopied(true);
       setTimeout(() => setShowShareCopied(false), 2000);
     });
+  };
+
+  const handleItemsExtracted = async ({ items, total }) => {
+    setShowScanner(false);
+
+    try {
+      await bulkAddItems(billId, items, total);
+    } catch (error) {
+      console.error('Failed to add extracted items:', error);
+      alert('Some items may not have been added. Please try again.');
+    }
   };
 
   if (loading) {
@@ -183,9 +170,14 @@ const BillView = ({ billId }) => {
           </div>
         </div>
 
-        <button onClick={handleShareLink} style={styles.shareButton}>
-          {showShareCopied ? '✓ Link Copied!' : '📤 Share Link'}
-        </button>
+        <div style={styles.actionButtons}>
+          <button onClick={() => setShowScanner(true)} style={styles.scanButton}>
+            📷 Scan Receipt
+          </button>
+          <button onClick={handleShareLink} style={styles.shareButton}>
+            {showShareCopied ? '✓ Link Copied!' : '📤 Share Link'}
+          </button>
+        </div>
       </div>
 
       {balances && (
@@ -219,6 +211,13 @@ const BillView = ({ billId }) => {
           currentName={currentUser?.name || ''}
           onSave={handleSaveProfile}
           onClose={() => setShowProfile(false)}
+        />
+      )}
+
+      {showScanner && (
+        <BillScanner
+          onItemsExtracted={handleItemsExtracted}
+          onClose={() => setShowScanner(false)}
         />
       )}
     </div>
@@ -326,8 +325,27 @@ const styles = {
     fontWeight: 'bold',
     outline: 'none'
   },
+  actionButtons: {
+    display: 'flex',
+    gap: '12px',
+  },
+  scanButton: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    border: 'none',
+    color: '#667eea',
+    padding: '12px',
+    borderRadius: '8px',
+    fontSize: '16px',
+    fontWeight: '600',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '6px',
+  },
   shareButton: {
-    width: '100%',
+    flex: 1,
     backgroundColor: 'rgba(255, 255, 255, 0.2)',
     border: '1px solid rgba(255, 255, 255, 0.3)',
     color: '#ffffff',
@@ -335,7 +353,7 @@ const styles = {
     borderRadius: '8px',
     fontSize: '16px',
     fontWeight: '600',
-    cursor: 'pointer'
+    cursor: 'pointer',
   },
   content: {
     padding: '20px'

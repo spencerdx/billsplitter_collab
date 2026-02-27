@@ -1,5 +1,29 @@
 import { nanoid } from 'nanoid';
-import { storage } from '../utils/storage';
+import { ref, get, set } from 'firebase/database';
+import { db } from '../firebase';
+
+function normalizeBill(data) {
+  if (!data) return null;
+  return {
+    ...data,
+    participants: data.participants || [],
+    items: (data.items || []).map(item => ({
+      ...item,
+      assignedTo: item.assignedTo || [],
+    })),
+    payments: data.payments || {},
+  };
+}
+
+async function readBill(billId) {
+  const snapshot = await get(ref(db, `bills/${billId}`));
+  return normalizeBill(snapshot.val());
+}
+
+async function writeBill(billId, bill) {
+  await set(ref(db, `bills/${billId}`), bill);
+  return bill;
+}
 
 export const createBill = async () => {
   const billId = nanoid(8);
@@ -12,38 +36,37 @@ export const createBill = async () => {
     payments: {}
   };
 
-  await storage.set(`bill:${billId}`, bill);
+  await writeBill(billId, bill);
   return bill;
 };
 
 export const getBill = async (billId) => {
-  return await storage.get(`bill:${billId}`);
+  return await readBill(billId);
 };
 
 export const updateBill = async (billId, updates) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   const updatedBill = { ...bill, ...updates };
-  await storage.set(`bill:${billId}`, updatedBill);
-  return updatedBill;
+  return await writeBill(billId, updatedBill);
 };
 
 export const addParticipant = async (billId, name) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   if (!bill.participants.includes(name)) {
     bill.participants.push(name);
     bill.payments[name] = 0;
-    await storage.set(`bill:${billId}`, bill);
+    await writeBill(billId, bill);
   }
 
   return bill;
 };
 
 export const removeParticipant = async (billId, name) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   bill.participants = bill.participants.filter(p => p !== name);
@@ -53,12 +76,11 @@ export const removeParticipant = async (billId, name) => {
     assignedTo: item.assignedTo.filter(p => p !== name)
   }));
 
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
 };
 
 export const addItem = async (billId, itemData) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   const item = {
@@ -70,33 +92,51 @@ export const addItem = async (billId, itemData) => {
   };
 
   bill.items.push(item);
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
+};
+
+export const bulkAddItems = async (billId, itemsData, total) => {
+  const bill = await readBill(billId);
+  if (!bill) throw new Error('Bill not found');
+
+  for (const itemData of itemsData) {
+    bill.items.push({
+      id: nanoid(8),
+      name: itemData.name,
+      price: parseFloat(itemData.price),
+      quantity: itemData.quantity || 1,
+      assignedTo: [],
+    });
+  }
+
+  if (total && (!bill.total || bill.total === 0)) {
+    bill.total = total;
+  }
+
+  return await writeBill(billId, bill);
 };
 
 export const updateItem = async (billId, itemId, updates) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   bill.items = bill.items.map(item =>
     item.id === itemId ? { ...item, ...updates } : item
   );
 
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
 };
 
 export const deleteItem = async (billId, itemId) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   bill.items = bill.items.filter(item => item.id !== itemId);
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
 };
 
 export const assignItemToPerson = async (billId, itemId, personName) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   bill.items = bill.items.map(item => {
@@ -109,17 +149,15 @@ export const assignItemToPerson = async (billId, itemId, personName) => {
     return item;
   });
 
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
 };
 
 export const updatePayment = async (billId, personName, amount) => {
-  const bill = await getBill(billId);
+  const bill = await readBill(billId);
   if (!bill) throw new Error('Bill not found');
 
   bill.payments[personName] = parseFloat(amount) || 0;
-  await storage.set(`bill:${billId}`, bill);
-  return bill;
+  return await writeBill(billId, bill);
 };
 
 export const calculateBalances = (bill) => {
